@@ -35,7 +35,9 @@ def register_vault_redaction_value(value) -> None:
     can echo the value back into model context. Also registers the form a text input normalizes
     it to (CR/LF stripped), since that is what the page holds.
     """
-    if not isinstance(value, str) or not value:
+    # A whitespace-only value (e.g. a blank password stored as " ") must never
+    # register: exact replacement would mask every space in model-facing text.
+    if not isinstance(value, str) or not value.strip():
         return
     normalized = value.replace("\r", "").replace("\n", "")
     with _VAULT_REDACTION_LOCK:

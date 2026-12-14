@@ -7,6 +7,7 @@ import time
 
 from agent.redact import (
     clear_vault_redaction_values,
+    redact_registered_vault_values,
     redact_sensitive_text,
     redact_terminal_output,
     register_vault_redaction_value,
@@ -75,3 +76,13 @@ def test_terminal_diagnostic_lines_mask_numeric_credentials_but_source_lines_sta
 def test_structured_masks_int_too_long_for_text_without_raising():
     out = redact_structured({"api_key": 10**5000, "count": 10**5000, "port": 8080})
     assert out == {"api_key": "***", "count": "***", "port": 8080}
+
+
+def test_whitespace_only_vault_value_is_not_registered():
+    # A blank password stored as " " must not mask every space in tool output.
+    for blank in (" ", "  ", "\t", " \r\n"):
+        register_vault_redaction_value(blank)
+    try:
+        assert redact_registered_vault_values("hello world") == "hello world"
+    finally:
+        clear_vault_redaction_values()
