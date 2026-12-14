@@ -566,7 +566,7 @@ class GatewayModelCommandsMixin:
         return "\n".join(lines)
 
     async def _model_selection_guard_reply(
-        self, event: MessageEvent, ctx: _ModelSwitchContext, result
+        self, event: MessageEvent, ctx: _ModelSwitchContext, result, profile_home=None
     ) -> tuple[bool, Optional[str]]:
         """Selection-guard confirmation for the typed path (pickers confirm via their own UI).
 
@@ -592,7 +592,13 @@ class GatewayModelCommandsMixin:
             if choice == "cancel":
                 return t("gateway.model.switch_cancelled", model=ctx.current_model or t("gateway.shared.unknown_value"))
             # "once" and "always" both proceed — selection guards have no persistent opt-out.
-            return await self._commit_model_switch(result, ctx, source=ctx.source)
+            # The confirm tap fires outside slash dispatch, so re-bind the owning profile's
+            # scope the typed path ran under (picker callback does the same).
+            if profile_home is None:
+                return await self._commit_model_switch(result, ctx, source=ctx.source)
+            from gateway.run import _profile_runtime_scope
+            with _profile_runtime_scope(profile_home):
+                return await self._commit_model_switch(result, ctx, source=ctx.source)
 
         _p = self._typed_command_prefix_for(event.source.platform)
         message = t("gateway.model.guard_confirm", title=warning.title, message=warning.message, prefix=_p)
@@ -666,15 +672,28 @@ class GatewayModelCommandsMixin:
         if _ch_model:
             ctx.apply_override({"model": _ch_model, **(_ch_route or ({"provider": _ch_forced} if _ch_forced else {}))})
         ctx.apply_override(self._session_model_overrides.get(session_key, {}))
-        if not request.target and not request.explicit_provider:
-            return await self._model_listing_reply(event, ctx, profile_home)
-        result, error = await self._perform_model_switch(ctx, request.target, request.explicit_provider, source)
-        if error is not None:
-            return error
-        guard_fired, guard_reply = await self._model_selection_guard_reply(event, ctx, result)
-        if guard_fired:
-            return guard_reply
-        return await self._commit_model_switch_locked(result, ctx, source=source, picker=False)
+        async def _typed_model_command() -> Optional[str]:
+            if not request.target and not request.explicit_provider:
+                return await self._model_listing_reply(event, ctx, profile_home)
+            result, error = await self._perform_model_switch(
+                ctx, request.target, request.explicit_provider, source)
+            if error is not None:
+                return error
+            guard_fired, guard_reply = await self._model_selection_guard_reply(
+                event, ctx, result, profile_home)
+            if guard_fired:
+                return guard_reply
+            return await self._commit_model_switch_locked(result, ctx, source=source, picker=False)
+
+        # Slash dispatch does not install the routed profile's scope: without binding it here,
+        # switch_model's credential reads (e.g. HERMES_CODEX_BASE_URL) fail closed with
+        # UnscopedSecretError on a multiplexed gateway, masked as "provider not connected".
+        # The picker callback and usage-limit switch already bind the same scope.
+        if profile_home is None:
+            return await _typed_model_command()
+        from gateway.run import _profile_runtime_scope
+        with _profile_runtime_scope(profile_home):
+            return await _typed_model_command()
 
     def _channel_default_route(self, source, config_path) -> tuple[str, str]:
         """``(model, provider)`` this chat runs with no session override: channel_overrides, else the

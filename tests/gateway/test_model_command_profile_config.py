@@ -79,3 +79,84 @@ async def test_model_picker_reads_routed_profile_config(tmp_path, monkeypatch):
     assert adapter.kwargs is not None
     assert adapter.kwargs["current_model"] == "secondary-model"
     assert adapter.kwargs["current_provider"] == "secondary-provider"
+
+
+@pytest.mark.asyncio
+async def test_typed_model_switch_runs_inside_routed_profile_scope(tmp_path, monkeypatch):
+    """Typed ``/model <target>`` must bind the owning profile's runtime scope.
+
+    Slash dispatch installs no scope, so on a multiplexed gateway the typed
+    path's credential reads (e.g. ``HERMES_CODEX_BASE_URL``) fail closed with
+    ``UnscopedSecretError``, surfaced as "provider not connected" even though
+    the profile is logged in. The picker callback already binds the scope;
+    the typed path must too.
+    """
+    import contextlib
+
+    import gateway.run as gateway_run
+
+    default_home = tmp_path / "default"
+    secondary_home = tmp_path / "profiles" / "secondary"
+    default_home.mkdir()
+    secondary_home.mkdir(parents=True)
+    (secondary_home / "config.yaml").write_text(
+        "model:\n  default: gpt-6-luna\n  provider: openai-codex\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(gateway_run, "_hermes_home", default_home)
+
+    scope_homes = []
+    scope_active = []
+
+    @contextlib.contextmanager
+    def _recording_scope(home):
+        scope_homes.append(home)
+        scope_active.append(True)
+        try:
+            yield
+        finally:
+            scope_active.pop()
+
+    monkeypatch.setattr(gateway_run, "_profile_runtime_scope", _recording_scope)
+
+    runner = object.__new__(GatewayRunner)
+    runner.adapters = {}
+    runner.config = SimpleNamespace(multiplex_profiles=True)
+    runner._voice_mode = {}
+    runner._session_model_overrides = {}
+    runner._running_agents = {}
+    runner._resolve_profile_home_for_source = lambda _source: secondary_home
+    runner._thread_metadata_for_source = lambda *_args, **_kwargs: None
+    runner._reply_anchor_for_event = lambda *_args, **_kwargs: None
+
+    seen_scope = {}
+
+    async def _fake_perform(ctx, raw_input, explicit_provider, source):
+        seen_scope["perform"] = bool(scope_active)
+        return SimpleNamespace(new_model=raw_input), None
+
+    async def _fake_guard(event, ctx, result, profile_home=None):
+        seen_scope["guard"] = bool(scope_active)
+        seen_scope["guard_home"] = profile_home
+        return False, None
+
+    async def _fake_commit(result, ctx, *, source, picker):
+        seen_scope["commit"] = bool(scope_active)
+        return "switched"
+
+    runner._perform_model_switch = _fake_perform
+    runner._model_selection_guard_reply = _fake_guard
+    runner._commit_model_switch_locked = _fake_commit
+
+    event = _make_event()
+    event.text = "/model gpt-6-sol"
+    result = await runner._handle_model_command(event)
+
+    assert result == "switched"
+    assert scope_homes == [secondary_home]
+    assert seen_scope == {
+        "perform": True,
+        "guard": True,
+        "guard_home": secondary_home,
+        "commit": True,
+    }
