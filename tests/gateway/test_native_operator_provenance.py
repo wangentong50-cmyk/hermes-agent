@@ -143,3 +143,42 @@ async def test_native_route_failure_still_blocks_recovery(monkeypatch, tmp_path)
         ) == {sid: "admission_conflict"}
     finally:
         db.close()
+
+
+@pytest.mark.asyncio
+async def test_verified_local_operator_turn_bypasses_channel_allowlist():
+    """A local operator resuming a Telegram session must not be dropped (or paired)
+    by the historical channel's allowlist; an unmarked event still is."""
+    from gateway.platforms.base import MessageEvent
+    from gateway.run import GatewayRunner
+
+    runner = object.__new__(GatewayRunner)
+    runner._scale_to_zero_note_real_inbound = lambda: None
+
+    async def _passthrough_hook(event, source):
+        return event
+
+    runner._hm_pre_gateway_dispatch_hook = _passthrough_hook
+    runner._is_user_authorized_for_source = lambda source, **kw: False
+    runner._admit_bot_message_for_source = lambda source: True
+    runner._admit_bot_chain = lambda event: True
+    pairing_offers = []
+
+    async def _offer_pairing(source):
+        pairing_offers.append(source.user_id)
+
+    runner._hm_offer_pairing_code = _offer_pairing
+    runner._get_unauthorized_dm_behavior = lambda platform, profile=None: "pair"
+
+    source = SessionSource(
+        platform=Platform.TELEGRAM, chat_id="chat", chat_type="dm",
+        user_id="native-user", profile="default")
+    marked = MessageEvent(text="viewer follow-up", message_id="m1", source=source)
+    marked._local_operator_authorized = True
+    admitted = await runner._hm_admit_event(marked)
+    assert admitted is not None and admitted[0] is marked
+    assert pairing_offers == []
+
+    unmarked = MessageEvent(text="viewer follow-up", message_id="m2", source=source)
+    assert await runner._hm_admit_event(unmarked) is None
+    assert pairing_offers == ["native-user"]

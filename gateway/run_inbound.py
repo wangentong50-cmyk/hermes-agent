@@ -232,7 +232,12 @@ class GatewayInboundMixin(
         # Authorization reads the transport profile's .env/config: prepare it off the loop (#153063).
         from gateway.profile_scope_prefetch import prefetched_profile_scopes
         async with prefetched_profile_scopes([self._authorization_home_for_source(source)]):
-            if not self._is_user_authorized_for_source(source):
+            # A verified local-operator turn into a resumed messaging session (marked by
+            # execute_admission after check_local_input) was already authorized at submit
+            # time; the historical channel's allowlist/pairing must not gate it. The marker
+            # is a private attribute only that path sets, never a client payload field.
+            local_operator = getattr(event, "_local_operator_authorized", False) is True
+            if not local_operator and not self._is_user_authorized_for_source(source):
                 if source.user_id is None:
                     # No user identity (Telegram service messages, channel forwards, anonymous admin
                     # posts, sender_chat): can't be paired but may be authorized via a chat allowlist.

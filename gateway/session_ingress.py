@@ -342,6 +342,15 @@ async def execute_admission(authority, ref, row):
         if 'local_automation_v1' in row['payload']:
             from gateway.session_automation import restore_local_automation
             event = restore_local_automation(authority, ref, row)
+        elif 'local_operator_v1' in row['payload']:
+            # An authenticated local operator resuming a messaging-platform session: the
+            # durable envelope (written only by SessionAuthority.submit after authorization)
+            # is the provenance, not the historical channel's user allowlist. Verify it
+            # against this profile/session/principal before marking the event, so a
+            # mismatched envelope fails closed here instead of settling completed unrun.
+            from gateway.session_operator import check_local_input
+            check_local_input(authority, ref, row)
+            event._local_operator_authorized = True
     # The claim passed the admission gate, which refuses once a drain begins: a wake claimed here was
     # receipted before any drain and is never re-sent, so a drain starting now runs it rather than
     # answering it with the drain notice and settling it completed unrun (#138123, authority route).
