@@ -2,6 +2,7 @@
 import asyncio
 from contextlib import asynccontextmanager
 import json
+import logging
 from unittest.mock import AsyncMock
 
 import acp
@@ -123,3 +124,30 @@ async def test_a_recovered_snapshot_repaints_the_sessions_edit_mode(path):
     finally:
         for task in agent._background:
             task.cancel()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("source", ["transport", "projection"])
+async def test_a_lost_connection_is_logged_at_warning_with_its_source(caplog, source):
+    """#169735: one shared connection rejecting every session's pending prompt was logged only at
+    DEBUG, under a root logger fixed at INFO, so no default log named the teardown cause or told
+    a transport loss from an adapter projection failure."""
+    agent = GatewayACPAgent()
+    agent._snapshots["s"] = {"pending": [], "replay_epoch": "epoch", "last_sequence": 0}
+    queue = asyncio.Queue()
+    agent._gateway = type("Gateway", (), {"events": queue})()
+    if source == "transport":
+        queue.put_nowait(server.GatewayClientError("gateway disconnected"))
+    else:
+        async def project(event):
+            raise ValueError("cannot project approval event")
+        agent._project = project
+        queue.put_nowait({"params": {"session_id": "s", "type": "approval.request",
+                                     "replay_epoch": "epoch", "seq": 1, "payload": {}}})
+    with caplog.at_level(logging.WARNING, logger="acp_adapter.gateway_server"):
+        await asyncio.wait_for(agent._events(), 5)
+    assert agent._failure is not None
+    warnings = [record for record in caplog.records if record.levelno == logging.WARNING]
+    assert len(warnings) == 1
+    assert f"({source} failure)" in warnings[0].getMessage()
+    assert warnings[0].exc_info is not None

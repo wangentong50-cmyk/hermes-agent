@@ -940,11 +940,18 @@ class GatewayACPAgent(GatewayReplyMixin, acp.Agent):
 
     async def _events(self):
         gateway = self._gateway
+        # Which side ended the pump, for the log line below: an exception frame is the transport
+        # reporting its own loss, anything else is this adapter failing to project an event. The
+        # two need different remedies, and at the default INFO level neither was named before
+        # (#169735): every pending prompt on every session failed as "gateway disconnected".
+        source = "transport"
         try:
             while True:
                 frame = await gateway.events.get()
                 if isinstance(frame, Exception):
+                    source = "transport"
                     raise frame
+                source = "projection"
                 if isinstance(frame, tuple):  # a post-ack recovery (``_after_ack``), behind every frame so far
                     await self._recover(*frame)
                     continue
@@ -962,9 +969,13 @@ class GatewayACPAgent(GatewayReplyMixin, acp.Agent):
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            # Boundary: ANY projection failure must reach every waiter (prompt/load re-raise
-            # ``_failure``), or they block forever on ``_changed``.
-            logger.debug("ACP gateway event projection stopped", exc_info=True)
+            # Boundary: ANY failure must reach every waiter (prompt/load re-raise
+            # ``_failure``), or they block forever on ``_changed``. WARNING, not DEBUG: this one
+            # failure rejects the pending prompts of every session sharing the connection, and
+            # the root logger runs at INFO with no log-level option, so a DEBUG line left the
+            # teardown cause unnamed in every default log (#169735).
+            logger.warning("ACP gateway connection lost (%s failure); pending prompts on all "
+                           "sessions fail with an unknown outcome: %s", source, exc, exc_info=True)
             async with self._changed:
                 self._failure = exc
                 self._changed.notify_all()
