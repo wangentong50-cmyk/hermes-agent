@@ -791,8 +791,23 @@ def _sidebar_sessions_payload(
             "messaging": _failed_load_slice(retryable, total=0),
             "errors": errors, "storage": storage}
 
+    recents_window = _window("recents")
+    # The per-profile flag above only sees a profile's own slice hitting the cap.
+    # In the all-profiles scope the merged window can also cut a quiet profile's
+    # rows when a busy profile fills it; those chats are just as unreachable, so
+    # any profile that lost rows to the global window is truncated too (#169998).
+    retained: dict[str, int] = {}
+    for row in recents_window:
+        retained[row["profile"]] = retained.get(row["profile"], 0) + 1
+    contributed_rows: dict[str, int] = {}
+    for row in rows["recents"]:
+        contributed_rows[row["profile"]] = contributed_rows.get(row["profile"], 0) + 1
+    for name, count in contributed_rows.items():
+        if retained.get(name, 0) < count:
+            recents_truncated[name] = True
+
     body: dict[str, Any] = {
-        "recents": {"sessions": _window("recents"), "profiles_truncated": recents_truncated,
+        "recents": {"sessions": recents_window, "profiles_truncated": recents_truncated,
                     "profiles_usage": profile_totals},
         "cron": {"sessions": _window("cron")},
         "messaging": {"sessions": _window("messaging"), "total": len(rows["messaging"])},

@@ -289,6 +289,28 @@ class TestSidebarTruncation:
         # Six on disk, two pins among the newest four: a full window, more below it.
         assert window() == (4, {"default": True})
 
+    def test_global_window_cutting_a_quiet_profile_reports_it_truncated(
+        self, client, profiles_on_disk
+    ):
+        # Regression for #169998: in the all-profiles scope one global window
+        # caps the merged recents. A busy profile filling it cuts a quiet
+        # profile's older chats even though that profile's own slice never hit
+        # the cap, so its card showed a total it could not expand to reach.
+        for index in range(2):
+            _seed_session(profiles_on_disk["worker"], f"quiet-{index}", source="desktop")
+        for index in range(4):
+            _seed_session(profiles_on_disk["default"], f"busy-{index}", source="desktop")
+
+        payload = client.get(
+            "/api/profiles/sessions/sidebar",
+            params={"recents_profile": "all", "recents_limit": 5},
+        ).json()
+
+        assert payload["errors"] == []
+        # The busy profile keeps all four of its rows; only one quiet chat fits.
+        assert len(payload["recents"]["sessions"]) == 5
+        assert payload["recents"]["profiles_truncated"] == {"default": False, "worker": True}
+
 
 class TestSidebarShowSubagents:
     """``sessions.show_subagents`` is read from each profile's OWN config and only widens recents (#97202)."""
