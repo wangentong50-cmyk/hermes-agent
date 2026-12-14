@@ -15,7 +15,14 @@ vi.mock('@/hermes', () => ({
 
 import { $pinnedSessionIds } from '@/store/layout'
 import { $activeGatewayProfile } from '@/store/profile'
-import { $cronSessions, $messagingSessions, $sessions, applySessionTitle, touchSessionActivity } from '@/store/session'
+import {
+  $archivedSessions,
+  $cronSessions,
+  $messagingSessions,
+  $sessions,
+  applySessionTitle,
+  touchSessionActivity
+} from '@/store/session'
 
 import {
   $unconfirmedPinWrites,
@@ -42,6 +49,7 @@ beforeEach(() => {
   $sessions.set([])
   $cronSessions.set([])
   $messagingSessions.set([])
+  $archivedSessions.set([])
   $pinnedSessionIds.set([])
   // The mirror/pending/unconfirmed maps are module-global, so one test's
   // bookkeeping would otherwise suppress the next test's PATCH (or fence out
@@ -54,6 +62,7 @@ afterEach(() => {
   $sessions.set([])
   $cronSessions.set([])
   $messagingSessions.set([])
+  $archivedSessions.set([])
   $pinnedSessionIds.set([])
 })
 
@@ -64,6 +73,24 @@ describe('watchSessionPins', () => {
     await flush()
 
     expect(patch).toHaveBeenCalledWith('a', true, 'work')
+  })
+
+  it('unpins a pinned+archived session through its archived row (#169899)', async () => {
+    // The archived slice is the only place this row is loaded; without it
+    // the unpin PATCH cannot resolve the owning profile and the pin
+    // re-asserts on the next pull.
+    $archivedSessions.set([row('arch', { archived: true, pinned: true, profile: 'work' })])
+    $pinnedSessionIds.set(['arch'])
+    await flush()
+    patch.mockClear()
+
+    $pinnedSessionIds.set([])
+    await flush()
+
+    expect(patch).toHaveBeenCalledWith('arch', false, 'work')
+    // The cached archived row is repainted too, so the pull cannot read its
+    // stale pinned=true back as a remote pin.
+    expect($archivedSessions.get()[0].pinned).toBe(false)
   })
 
   it('mirrors an unpin as pinned=false', async () => {

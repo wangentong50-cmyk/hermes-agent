@@ -30,12 +30,14 @@ import { $primaryGatewayRoute } from '@/store/gateway-primary-route'
 import { $pinnedSessionIds, pinSession, unpinSession } from '@/store/layout'
 import { $activeGatewayProfile, normalizeProfileKey } from '@/store/profile'
 import {
+  $archivedSessions,
   $connection,
   $cronSessions,
   $messagingSessions,
   $sessions,
   sessionMatchesStoredId,
   sessionPinId,
+  setArchivedSessions,
   setCronSessions,
   setMessagingSessions,
   setSessions
@@ -166,7 +168,12 @@ function ownedByPinScope(row: SessionInfo): boolean {
 }
 
 function loadedSessionRows(): SessionInfo[] {
-  return [...$sessions.get(), ...$cronSessions.get(), ...$messagingSessions.get()].filter(ownedByPinScope)
+  // Archived rows live in their own slice: without them a pinned+archived
+  // chat resolves to no row, so its unpin PATCH rides the fallback profile
+  // (or fails silently) and the pin re-asserts on the next pull (#169899).
+  return [...$sessions.get(), ...$cronSessions.get(), ...$messagingSessions.get(), ...$archivedSessions.get()].filter(
+    ownedByPinScope
+  )
 }
 
 /**
@@ -257,6 +264,7 @@ function applyRowPinned(pinId: string, pinned: boolean, profile?: null | string,
   setSessions(patchRows)
   setCronSessions(patchRows)
   setMessagingSessions(patchRows)
+  setArchivedSessions(patchRows)
 }
 
 /** PATCH the flag, guarding reads against pages that predate the write. */
@@ -464,6 +472,7 @@ export function watchSessionPins(): void {
   $sessions.listen(reconcile)
   $cronSessions.listen(reconcile)
   $messagingSessions.listen(reconcile)
+  $archivedSessions.listen(reconcile)
 }
 
 /**

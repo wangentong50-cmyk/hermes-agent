@@ -7,7 +7,7 @@ import type { SessionInfo } from '@/types/hermes'
 
 import { nextDeltaFenceTick, recordDeltaRefreshCommit } from './delta-refresh-watermarks'
 import { $sidebarShowArchived } from './layout'
-import { $sessions } from './session'
+import { $archivedSessions, $sessions } from './session'
 
 // The backend's `/api/profiles/sessions` page cap (`le=500`). The Electron
 // merge path (remote profiles, registry gateways) answers every page by
@@ -132,7 +132,9 @@ export async function listEveryArchivedSession(): Promise<SessionInfo[]> {
   return sessions
 }
 
-export const $archivedSessions = atom<SessionInfo[]>([])
+// Defined in ./session with the other slices (see there); re-exported so
+// existing importers keep working.
+export { $archivedSessions }
 export const $archivedSessionsLoading = atom(false)
 
 // Each load takes a generation; only the newest may publish or clear the

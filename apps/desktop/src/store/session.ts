@@ -1002,6 +1002,12 @@ export const CRON_SECTION_LIMIT = 50
 // platform that exceeds this cap gets its own per-platform "load more".
 export const $messagingSessions = atom<SessionInfo[]>([])
 export const MESSAGING_SECTION_LIMIT = 100
+// Archived sessions (archived=only pages, loaded by sidebar-archive) are
+// their own slice so the Archived view never crowds recents. The atom lives
+// here with the other slices so pin-sync can resolve and repaint archived
+// rows without importing the archive loader (#169899); sidebar-archive
+// re-exports it for its existing importers.
+export const $archivedSessions = atom<SessionInfo[]>([])
 
 /** The backend that served the current messaging list. Null until a list
  *  publish records it. `connectionId` is null for the primary pool; a
@@ -1540,6 +1546,7 @@ export const setSessions = (next: Updater<SessionInfo[]>) => updateAtom($session
 export const setUnlistedSessionOwnerRows = (next: Updater<SessionInfo[]>) => updateAtom($unlistedSessionOwnerRows, next)
 export const setCronSessions = (next: Updater<SessionInfo[]>) => updateAtom($cronSessions, next)
 export const setMessagingSessions = (next: Updater<SessionInfo[]>) => updateAtom($messagingSessions, next)
+export const setArchivedSessions = (next: Updater<SessionInfo[]>) => updateAtom($archivedSessions, next)
 export const setMessagingPlatformTotals = (next: Updater<Record<string, number>>) =>
   updateAtom($messagingPlatformTotals, next)
 export const setMessagingTruncated = (next: Updater<boolean>) => updateAtom($messagingTruncated, next)
