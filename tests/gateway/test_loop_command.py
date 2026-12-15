@@ -88,6 +88,27 @@ async def test_gateway_loop_create_captures_route(loop_env):
 
 
 @pytest.mark.asyncio
+async def test_busy_loop_rejection_depends_on_existing_loop(loop_env):
+    """#170103: mid-run /loop <new> must not point at /loop stop when no loop exists."""
+    from agent.i18n import t
+
+    runner = _make_runner()
+    event = _make_event("/loop 10m check the build")
+    reply = await GatewayRunner._busy_loop_command(runner, event, "quick-key", event.source)
+    assert reply == t("gateway.busy.reject_loop_no_loop")
+    assert "/loop stop" not in reply
+
+    await GatewayRunner._handle_loop_command(runner, _make_event("/loop 5m poll CI"))
+    reply = await GatewayRunner._busy_loop_command(runner, event, "quick-key", event.source)
+    assert reply == t("gateway.busy.reject_loop")
+
+    # A paused loop still exists, so its control verbs stay in the reply.
+    await GatewayRunner._handle_loop_command(runner, _make_event("/loop pause"))
+    reply = await GatewayRunner._busy_loop_command(runner, event, "quick-key", event.source)
+    assert reply == t("gateway.busy.reject_loop")
+
+
+@pytest.mark.asyncio
 async def test_gateway_loop_status_pause_stop(loop_env):
     runner = _make_runner()
     await GatewayRunner._handle_loop_command(runner, _make_event("/loop 5m poll CI"))
