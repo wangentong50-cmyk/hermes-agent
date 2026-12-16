@@ -403,3 +403,32 @@ def test_egress_url_query_mask_covers_the_json_field_secret_names(name):
 def test_egress_url_query_mask_keeps_metadata_names(name):
     url = "https://x.example/y?" + name + "=Zo4q8vN3kPw2xR7tL&page=2"
     assert redact_for_egress(url, urls=True) == url
+
+
+class TestLabelledVaultUnsealKey:
+    """#170947: ``Vault unseal key: <64 hex>`` in prose survived ``--redact`` export.
+
+    The value has no vendor prefix and is shape-identical to a SHA-256 digest,
+    so the explicit label is what arms the mask; an unlabelled digest must
+    stay byte-identical.
+    """
+
+    HEX = "0123456789abcdef" * 4
+
+    @pytest.mark.parametrize("text", [
+        "Vault unseal key: " + HEX,
+        "vault unseal key = " + HEX,
+        "unseal_key: " + HEX,
+        '"unseal_key": "' + HEX + '"',
+        "the unseal key is " + HEX + " for this cluster",
+    ])
+    def test_labelled_value_masked(self, text):
+        _assert_masked(text, self.HEX)
+
+    @pytest.mark.parametrize("text", [
+        "The build artifact hash is " + HEX + " and verified.",
+        "unseal key rotation is scheduled for next week",
+        "Vault unseal key: stored in the password manager",
+    ])
+    def test_unlabelled_digest_and_prose_kept(self, text):
+        _assert_unchanged(text)
