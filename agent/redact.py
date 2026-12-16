@@ -420,6 +420,17 @@ def _has_word_bounded_keyword(key: str, keyword_re: re.Pattern[str]) -> bool:
 
 _PASSWORD_WORD_RE = re.compile(r"passwd|password", re.IGNORECASE)
 
+# Labelled Vault unseal keys in prose (#170947): the value is an unprefixed
+# hex/base64 blob, indistinguishable from a SHA-256 digest by shape alone, so
+# only an explicit unseal-key label arms the mask -- a bare digest in
+# non-secret context stays byte-identical. The multi-word label is exactly
+# what the single-token assignment passes above cannot see.
+_UNSEAL_KEY_LABEL_RE = re.compile(
+    r"(?P<label>\b(?:vault[ \t]+)?unseal[ \t_-]?keys?[\"']?[ \t]*(?:[:=]|[ \t]is[ \t])[ \t]*[\"'`]?)"
+    r"(?P<value>[A-Za-z0-9+/]{32,}={0,2})(?![A-Za-z0-9+/=])",
+    re.IGNORECASE,
+)
+
 
 def _has_password_keyword(key: str) -> bool:
     """``password``/``passwd`` ending a word, wherever it starts: no prose word ends in them, so
@@ -1574,6 +1585,11 @@ def redact_credential_shapes(text: str, *, force: bool = False, code_file: bool 
     # gated on code_file: the shape (``--password=`` / ``;AccountKey=``) is unambiguous, and
     # the surfaces that leaked them (approval cards, chat status) run this pass anyway.
     text = _redact_cli_secrets(text, _mask_token_nonreusable if file_read else None)
+    # Labelled unseal keys (#170947): explicit-label prose the assignment passes miss.
+    if "unseal" in text.lower():
+        _unseal_mask = _mask_token_nonreusable if file_read else _mask_token
+        text = _UNSEAL_KEY_LABEL_RE.sub(
+            lambda m: m.group("label") + _unseal_mask(m.group("value")), text)
     # Labelled field dumps (``field password: TYPE = "v"``) are script output, so not code_file-gated (#157615).
     text = redact_labelled_fields(text, _mask_token_nonreusable if file_read else _mask_token,
                                   _key_has_secret_keyword, _has_password_keyword, _should_redact_assignment)
