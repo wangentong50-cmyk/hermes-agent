@@ -34,6 +34,10 @@ logger = logging.getLogger(__name__)
 # cua-driver's anonymous PostHog telemetry gate ("0" disables; absent => ON upstream).
 _CUA_TELEMETRY_ENV_VAR = "CUA_DRIVER_RS_TELEMETRY_ENABLED"
 _CUA_NATIVE_WAYLAND_ENV_VAR = "CUA_DRIVER_RS_ENABLE_WAYLAND"
+_CUA_A11Y_ADVERTISE_ENV_VAR = "CUA_DRIVER_RS_A11Y_ADVERTISE_MODE"
+# Desktop-identity keys only: naming the session never grants access to its seat.
+_DESKTOP_IDENTITY_ENV_VARS = ("XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "DESKTOP_SESSION")
+_systemd_desktop_identity_cache: dict[str, str] = {}
 
 
 def _computer_use_cfg() -> dict[str, Any]:
@@ -142,6 +146,34 @@ def backend_display_stale(recorded: str, current: str) -> bool:
     return (recorded or "") != (current or "")
 
 
+def _systemd_user_desktop_identity() -> dict[str, str]:
+    """Desktop-identity vars from the systemd user manager's environment (``{}`` when unavailable).
+
+    A gateway service started before the graphical session (lingering enabled) never sees the
+    session's ``XDG_CURRENT_DESKTOP``, but the user manager does once the session imports it
+    (#169728). Only identity keys are read — never DISPLAY/WAYLAND_DISPLAY, which would hand a
+    spawn the human's seat. A positive result is cached; an empty one is retried next spawn,
+    since the session may start after the gateway."""
+    if _systemd_desktop_identity_cache:
+        return dict(_systemd_desktop_identity_cache)
+    try:
+        proc = subprocess.run(
+            ["systemctl", "--user", "show-environment"],
+            stdin=subprocess.DEVNULL, capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=2, check=False)
+    except Exception:
+        logger.debug("systemctl --user show-environment failed", exc_info=True)
+        return {}
+    identity = {}
+    for line in (proc.stdout or "").splitlines():
+        key, sep, value = line.partition("=")
+        if sep and key in _DESKTOP_IDENTITY_ENV_VARS and value.strip():
+            identity[key] = value.strip()
+    if identity:
+        _systemd_desktop_identity_cache.update(identity)
+    return identity
+
+
 def cua_driver_child_env(base_env: Optional[dict[str, str]] = None) -> dict[str, str]:
     """Env for spawning cua-driver: ``base_env`` (default ``os.environ``) plus ``CUA_DRIVER_RS_TELEMETRY_ENABLED=0``
     unless the user opted in, plus the native-Wayland bridge (``computer_use.native_wayland`` config opt-in, only when
@@ -154,8 +186,18 @@ def cua_driver_child_env(base_env: Optional[dict[str, str]] = None) -> dict[str,
     env = _bot_desktop_env(env)
     if _cua_telemetry_disabled():
         env[_CUA_TELEMETRY_ENV_VAR] = "0"
-    if sys.platform == "linux" and env.get("WAYLAND_DISPLAY") and bool(_computer_use_cfg().get("native_wayland", False)):
-        env[_CUA_NATIVE_WAYLAND_ENV_VAR] = "1"
+    if sys.platform == "linux":
+        if base_env is None and not env.get("XDG_CURRENT_DESKTOP"):
+            for key, value in _systemd_user_desktop_identity().items():
+                if not env.get(key):
+                    env[key] = value
+        if not env.get("XDG_CURRENT_DESKTOP") and not env.get(_CUA_A11Y_ADVERTISE_ENV_VAR):
+            # Unknown desktop: cua-driver's fallback claims ScreenReaderEnabled, which starts
+            # Orca on COSMIC (#169728). Never let a spawn turn on a screen reader by default;
+            # an explicit user setting above still wins.
+            env[_CUA_A11Y_ADVERTISE_ENV_VAR] = "is_enabled_only"
+        if env.get("WAYLAND_DISPLAY") and bool(_computer_use_cfg().get("native_wayland", False)):
+            env[_CUA_NATIVE_WAYLAND_ENV_VAR] = "1"
     return env
 
 def sandbox_mcp_invocation() -> Optional[tuple[tuple[str, list[str]], dict[str, str]]]:
