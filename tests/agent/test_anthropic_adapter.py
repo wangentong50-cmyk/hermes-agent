@@ -981,6 +981,24 @@ class TestBuildAnthropicKwargs:
         assert kwargs["max_tokens"] >= 16000 + 4096
         assert "output_config" not in kwargs
 
+    @pytest.mark.parametrize(
+        "effort,budget",
+        [("persistent", 32000), ("ultra", 32000), ("max", 32000), ("minimal", 4000)],
+    )
+    def test_manual_thinking_budget_covers_top_and_minimal_effort_tiers(self, effort, budget):
+        """Manual-only endpoints (MiniMax) must not drop ultra/max/persistent to the
+        medium budget, nor raise minimal above low (#171419)."""
+        kwargs = build_anthropic_kwargs(
+            model="MiniMax-M4",
+            messages=[{"role": "user", "content": "think hard"}],
+            tools=None,
+            max_tokens=4096,
+            reasoning_config={"enabled": True, "effort": effort},
+        )
+        assert kwargs["thinking"] == {"type": "enabled", "budget_tokens": budget}
+        assert kwargs["max_tokens"] >= budget + 4096
+        assert "output_config" not in kwargs
+
     def test_reasoning_config_maps_to_adaptive_thinking_for_4_6_models(self):
         kwargs = build_anthropic_kwargs(
             model="claude-opus-4-6",
