@@ -73,12 +73,20 @@ def _require_sdk(purpose: str, verb: str = "Install it with"):
 
 logger = logging.getLogger(__name__)
 
-THINKING_BUDGET = {"xhigh": 32000, "high": 16000, "medium": 8000, "low": 4000}
+# Every Hermes effort tier needs a manual budget: a missing tier falls back to the
+# medium default in _thinking_kwargs, so ultra/max silently thought *less* than high
+# on manual-only endpoints (MiniMax, legacy Claude). The top tiers clamp to the xhigh
+# budget rather than inventing a larger one manual endpoints may reject; "minimal"
+# is the legacy alias for low, mirroring ADAPTIVE_EFFORT_MAP below.
+THINKING_BUDGET = {
+    "persistent": 32000, "ultra": 32000, "max": 32000, "xhigh": 32000,
+    "high": 16000, "medium": 8000, "low": 4000, "minimal": 4000,
+}
 # Hermes effort -> Anthropic adaptive-thinking effort (output_config.effort). 4.7+ exposes
 # low/medium/high/xhigh/max; Opus/Sonnet 4.6 have no xhigh, so callers downgrade xhigh->max
 # there (see _supports_xhigh_effort). "minimal" is a legacy alias for low on every model.
 ADAPTIVE_EFFORT_MAP = {
-    "ultra": "max", "max": "max", "xhigh": "xhigh", "high": "high", "medium": "medium", "low": "low",
+    "persistent": "max", "ultra": "max", "max": "max", "xhigh": "xhigh", "high": "high", "medium": "medium", "low": "low",
     "minimal": "low",
 }
 
