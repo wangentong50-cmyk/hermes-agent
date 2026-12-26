@@ -125,6 +125,48 @@ class TestKnownPrefixes:
                        "cd /home/u/glc_project/build/release/artifacts/output"]:
             assert redact_sensitive_text(benign) == benign
 
+    def test_cloudflare_token_prefixes(self):
+        """Cloudflare cfut_/cfat_/cfk_/cfast_ tokens redact on terminal output (#176977).
+
+        Terminal output runs with code_file=True, so the ENV-assignment pass is
+        skipped and the vendor-prefix patterns are the only protection; a real
+        account token leaked into model context this way.
+        """
+        from agent.redact import redact_terminal_output
+        # NOTE: prefix + suffix CONCATENATION so no contiguous token literal
+        # exists in this file (push protection), mirroring the GitLab test.
+        body = "A1" * 20 + "0123abcd"  # 40 alnum + 8 hex checksum, documented shape
+        for prefix in ("cfut_", "cfat_", "cfk_", "cfast_"):
+            token = prefix + body
+            for out in (
+                redact_sensitive_text(f"leaked {token} in output"),
+                redact_terminal_output(
+                    f"ValueError: Invalid header value b'Bearer {token}'\n",
+                    "python3 check.py",
+                ),
+            ):
+                assert body not in out, f"{token!r} survived redaction: {out!r}"
+
+    def test_cloudflare_prefix_requires_word_boundary_and_length(self):
+        """Short or embedded look-alikes must not false-positive."""
+        body = "A1" * 20 + "0123abcd"
+        for benign in [
+            "cfk_short",
+            "cfat_config_loader",
+            "mycfat_" + body,  # embedded - lookbehind blocks
+        ]:
+            assert redact_sensitive_text(benign) == benign
+
+    def test_token_file_read_enables_assignment_pass(self):
+        """``cat ~/.config/cloudflare/x.token`` is a credential dump (#176977):
+        an opaque prefix-less KEY=value inside must mask, not pass through."""
+        from agent.redact import redact_terminal_output
+        opaque = "Zq7k" * 10
+        out = redact_terminal_output(
+            f"CF_API_TOKEN={opaque}\n", "cat ~/.config/cloudflare/x.token"
+        )
+        assert opaque not in out, out
+
     def test_context7_api_key_prefix(self):
         """Context7 keys carry a fixed vendor prefix (``ctx7sk-``) and must redact on every surface.
 
