@@ -218,6 +218,16 @@ _PREFIX_PATTERNS = [
     r"glsa_[A-Za-z0-9]{10,}(?:_[A-Fa-f0-9]{8})?",  # Grafana service-account token (+ hex checksum)
     r"glc_eyJ[A-Za-z0-9+/]{29,}={0,3}",  # Grafana Cloud token: base64 of a JSON object, so "eyJ"
     r"pk-lf-[A-Za-z0-9\-]{8,}",         # Langfuse public key (sk-lf- already covered by sk- pattern)
+    # Cloudflare API tokens (#176977): user (cfut_), account (cfat_), API key
+    # (cfk_) and cfast_ prefixes, each followed by a 40-char alphanumeric body
+    # plus an 8-char hex checksum. The 40-char floor keeps the documented
+    # shape (and a checksum-dropped variant) masked as one run while short
+    # identifiers such as ``cfk_config_loader`` stay untouched. Each family
+    # keeps its own literal prefix for the pre-screen gate.
+    r"cfut_[A-Za-z0-9]{40,}",           # Cloudflare user API token
+    r"cfat_[A-Za-z0-9]{40,}",           # Cloudflare account API token
+    r"cfk_[A-Za-z0-9]{40,}",            # Cloudflare API key
+    r"cfast_[A-Za-z0-9]{40,}",          # Cloudflare cfast_ token
 ]
 
 # ENV assignment: KEY=value where KEY carries a secret-like name. Uppercase keys
@@ -1696,7 +1706,7 @@ _HOME_PREFIXES = ("$HOME/", "${HOME}/")
 
 
 def _is_secret_file_arg(arg: str) -> bool:
-    """``.env``-style, shell rc or credential-store basename (``.netrc``, ``.pgpass``, ...)
+    """``.env``-style, ``*.token``, shell rc or credential-store basename (``.netrc``, ``.pgpass``, ...)
     anywhere; ``credentials`` / ``config`` only under ``.aws`` (the bare names are too generic), and
     ``config.yaml`` only under a ``.hermes`` directory, ``$HERMES_HOME``, or the resolved
     Hermes home (never arbitrary YAML). The resolved-home arm is what covers native Windows,
@@ -1718,6 +1728,11 @@ def _is_secret_file_arg(arg: str) -> bool:
     if not parts:
         return False
     if parts[-1] in _ENV_FILE_BASENAMES or parts[-1] in _SHELL_RC_BASENAMES:
+        return True
+    # ``*.token`` files (e.g. ``~/.config/cloudflare/x.token``) hold a bare or
+    # KEY=value credential by construction (#176977); without this arm the
+    # assignment pass is skipped and an opaque prefix-less value leaks.
+    if parts[-1].endswith(".token"):
         return True
     if parts[-1] in HOME_CREDENTIAL_FILES or parts[-2:] in ([".aws", "credentials"], [".aws", "config"]):
         return True
